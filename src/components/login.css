@@ -1,0 +1,50 @@
+/* Sign-in page. Tokens live in globals.css (@theme). */
+
+.login :focus-visible {
+  outline: 3px solid var(--color-carbon);
+  outline-offset: 2px;
+}
+.login-cover :focus-visible {
+  outline-color: var(--color-dup);
+}
+
+/* Faint counter-book rules and a red margin line on the carbon cover */
+.login-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, transparent 3.25rem, color-mix(in srgb, var(--color-margin) 70%, transparent) 3.25rem, color-mix(in srgb, var(--color-margin) 70%, transparent) calc(3.25rem + 2px), transparent calc(3.25rem + 2px)),
+    repeating-linear-gradient(to bottom, transparent 0, transparent calc(2.25rem - 1px), rgb(255 255 255 / 0.08) calc(2.25rem - 1px), rgb(255 255 255 / 0.08) 2.25rem);
+}
+@media (min-width: 1024px) {
+  .login-cover {
+    padding-left: 5.5rem;
+  }
+}
+@media (max-width: 1023px) {
+  .login-cover::before {
+    background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(2.25rem - 1px), rgb(255 255 255 / 0.08) calc(2.25rem - 1px), rgb(255 255 255 / 0.08) 2.25rem);
+  }
+}
+
+.login-input {
+  display: block;
+  width: 100%;
+  border-radius: 0.375rem;
+  border: 1.5px solid color-mix(in srgb, var(--color-ink) 22%, transparent);
+  background: #fff;
+  padding: 0.7rem 0.85rem;
+  font-size: 1rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.login-input:focus {
+  outline: none;
+  border-color: var(--color-carbon);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-carbon) 18%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login * { transition: none !important; }
+}

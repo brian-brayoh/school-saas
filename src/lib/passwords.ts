@@ -29,9 +29,18 @@ export function generateTempPassword(): string {
 
 /** Set a password and sign the user out of every other session. */
 export async function setPassword(tx: Tx, userId: string, plain: string, opts: { mustChange: boolean }) {
-  return tx.user.update({
+  const user = await tx.user.update({
     where: { id: userId },
     data: { passwordHash: await bcrypt.hash(plain, 10), mustChangePassword: opts.mustChange, sessionVersion: { increment: 1 } },
-    select: { id: true, sessionVersion: true },
+    select: { id: true, sessionVersion: true, email: true, phone: true },
   });
+  // A new password lifts any sign-in lock on this account (keys are "login:<host>:<what they typed>").
+  const typed: string[] = [];
+  if (user.email) typed.push(user.email.toLowerCase());
+  if (user.phone) {
+    const local = user.phone.slice(-9);
+    typed.push(user.phone, `+${user.phone}`, `0${local}`);
+  }
+  if (typed.length) await tx.loginThrottle.deleteMany({ where: { OR: typed.map((t) => ({ key: { startsWith: "login:", endsWith: `:${t}` } })) } });
+  return { id: user.id, sessionVersion: user.sessionVersion };
 }

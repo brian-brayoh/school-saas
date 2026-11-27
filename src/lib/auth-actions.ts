@@ -1,6 +1,6 @@
 "use server";
 
-import { AuthError } from "next-auth";
+import { AuthError, CredentialsSignin } from "next-auth";
 import { signIn, signOut } from "@/auth";
 
 export type LoginState = { error?: string; redirectTo?: string } | null;
@@ -21,6 +21,9 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     });
     return { redirectTo };
   } catch (err) {
+    if (err instanceof CredentialsSignin && err.code === "too_many_attempts") {
+      return { error: "Too many failed attempts. For your security, sign-in is paused for this account for up to 15 minutes. Try again later or ask your administrator to reset your password." };
+    }
     if (err instanceof AuthError) return { error: "Wrong email/phone or password, or no access to this school." };
     throw err;
   }

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { ChannelType } from "@prisma/client";
 import type { Tx } from "@/lib/db";
 import { invoiceBalance, nextNumbers, refreshInvoiceStatus } from "@/lib/fees";
+import { queuePaymentConfirmation } from "@/lib/sms";
 
 export type ManualMethod = "CASH" | "BANK" | "MPESA";
 export const METHOD_LABELS: Record<ManualMethod, string> = {
@@ -107,7 +108,9 @@ export async function applyCredits(tx: Tx, tenantId: string, studentIds: string[
 export async function issueReceipt(tx: Tx, tenantId: string, paymentId: string, paidAt: Date) {
   const year = String(paidAt.getFullYear());
   const n = await nextNumbers(tx, tenantId, `receipt:${year}`, 1);
-  return tx.receipt.create({ data: { tenantId, paymentId, number: `RCT-${year}-${String(n).padStart(5, "0")}` } });
+  const receipt = await tx.receipt.create({ data: { tenantId, paymentId, number: `RCT-${year}-${String(n).padStart(5, "0")}` } });
+  await queuePaymentConfirmation(tx, tenantId, paymentId, receipt.number); // no-op unless the school has SMS on
+  return receipt;
 }
 
 /**

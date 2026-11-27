@@ -6,7 +6,9 @@ import { ActionForm } from "@/components/ActionForm";
 import { InstitutionHeader } from "@/components/InstitutionHeader";
 import { InstitutionProfileFields } from "@/components/InstitutionProfileFields";
 import { Card, PageHeader } from "@/components/ui";
-import { resetSchoolUserPassword, savePlatformProfile } from "../actions";
+import { addTenantSmsCredits, resetSchoolUserPassword, saveTenantSms, savePlatformProfile } from "../actions";
+import { creditBalance, starterCredits } from "@/lib/sms/credits";
+import { inputCls } from "@/components/ui";
 import { requirePlatformAdmin } from "@/lib/school";
 import { btnSecondaryCls } from "@/components/ui";
 import { formatKePhone } from "@/lib/phone";
@@ -20,6 +22,14 @@ export default async function EditTenantPage({ params }: { params: Promise<{ id:
   const managers = await withSystem((tx) =>
     tx.membership.findMany({ where: { tenantId: tenant.id, role: { in: ["OWNER", "ADMIN"] } }, include: { user: true }, orderBy: { role: "asc" } }),
   );
+
+  const sms = await withSystem(async (tx) => ({
+    balance: await creditBalance(tx, tenant.id),
+    sentThisMonth: await tx.smsMessage.aggregate({
+      where: { tenantId: tenant.id, status: { in: ["SENT", "DELIVERED"] }, createdAt: { gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } },
+      _sum: { segments: true },
+    }),
+  }));
 
   return (
     <>
@@ -48,6 +58,34 @@ export default async function EditTenantPage({ params }: { params: Promise<{ id:
             </li>
           ))}
         </ul>
+      </Card>
+      <Card title="SMS add-on" className="mb-6">
+        <p className="mb-4 text-sm text-stone-600">
+          Balance <strong>{sms.balance.toLocaleString()}</strong> credits · {(sms.sentThisMonth._sum.segments ?? 0).toLocaleString()} used this month.
+          {!tenant.smsStarterGranted && ` Switching on for the first time adds ${starterCredits()} free credits.`}
+        </p>
+        <ActionForm keepValues action={saveTenantSms} submitLabel="Save SMS settings" className="mb-6 flex flex-wrap items-end gap-4">
+          <input type="hidden" name="tenantId" value={tenant.id} />
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="enabled" defaultChecked={tenant.smsEnabled} className="h-4 w-4" />
+            SMS switched on
+          </label>
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-stone-700">Approved sender name</span>
+            <input name="senderId" defaultValue={tenant.smsSenderId ?? ""} placeholder="Shared Ada sender" className={`${inputCls} w-48`} />
+          </label>
+        </ActionForm>
+        <ActionForm action={addTenantSmsCredits} submitLabel="Add credits" className="flex flex-wrap items-end gap-4">
+          <input type="hidden" name="tenantId" value={tenant.id} />
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-stone-700">Credits</span>
+            <input name="credits" inputMode="numeric" placeholder="5000" className={`${inputCls} w-32`} />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-stone-700">Note</span>
+            <input name="note" placeholder="Paid via M-Pesa SKL3X9…" className={`${inputCls} w-64`} />
+          </label>
+        </ActionForm>
       </Card>
       <Card title="Details">
         <ActionForm keepValues action={savePlatformProfile} submitLabel="Save" className="space-y-6">

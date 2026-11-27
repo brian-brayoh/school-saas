@@ -11,6 +11,7 @@ import { DEFAULT_CLASSES, DEFAULT_STREAM } from "@/lib/defaults";
 import { audit } from "@/lib/audit";
 import { applyProfile } from "@/lib/institution-profile";
 import { generateTempPassword, setPassword } from "@/lib/passwords";
+import { changeCredits, NotEnoughCredit, starterCredits } from "@/lib/sms/credits";
 import type { FormState } from "@/components/ActionForm";
 
 export type CreateTenantState = FormState;
@@ -135,5 +136,54 @@ export async function resetSchoolUserPassword(_p: FormState, formData: FormData)
     return { ok: `Temporary password for ${out.name}: ${out.temp}  Share it privately. They must choose their own at next sign-in.` };
   } catch (e) {
     return { error: (e as Error).message };
+  }
+}
+
+// ── SMS add-on ─────────────────────────────────────────────
+
+/** Switch SMS on/off and set the sender name. The first switch-on grants the free starter bundle. */
+export async function saveTenantSms(_p: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requirePlatformAdmin();
+  const tenantId = String(fd.get("tenantId") ?? "");
+  const enabled = fd.get("enabled") === "on";
+  const senderRaw = String(fd.get("senderId") ?? "").trim();
+  if (senderRaw && !/^[A-Za-z0-9 ._-]{3,11}$/.test(senderRaw)) {
+    return { error: "Sender name: 3–11 letters or numbers, exactly as approved by the networks (e.g. STMARYS)." };
+  }
+  const starter = starterCredits();
+  const granted = await withSystem(async (tx) => {
+    const t = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId } });
+    const giveStarter = enabled && !t.smsStarterGranted && starter > 0;
+    await tx.tenant.update({
+      where: { id: tenantId },
+      data: { smsEnabled: enabled, smsSenderId: senderRaw || null, ...(giveStarter && { smsStarterGranted: true }) },
+    });
+    if (giveStarter) await changeCredits(tx, tenantId, starter, "Free starter bundle");
+    await audit(tx, { tenantId, actorUserId: admin.id, action: "platform.sms.settings", entity: "Tenant", entityId: tenantId, after: { enabled, senderId: senderRaw || null, starter: giveStarter ? starter : 0 } });
+    return giveStarter;
+  });
+  revalidatePath(`/tenants/${tenantId}`);
+  return { ok: enabled ? `SMS is on.${granted ? ` ${starter} free credits added.` : ""}` : "SMS is off. Nothing will be sent for this school." };
+}
+
+/** Record a top-up the school paid for (or a correction, with a negative number). */
+export async function addTenantSmsCredits(_p: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requirePlatformAdmin();
+  const tenantId = String(fd.get("tenantId") ?? "");
+  const amount = Number(String(fd.get("credits") ?? "").replace(/[,\s]/g, ""));
+  const note = String(fd.get("note") ?? "").trim().slice(0, 120);
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 1_000_000) return { error: "Enter a whole number of credits, e.g. 5000 (or -50 to correct)." };
+  if (!note) return { error: "Add a note, e.g. the M-Pesa code the school paid with." };
+  try {
+    const after = await withSystem(async (tx) => {
+      const b = await changeCredits(tx, tenantId, amount, amount > 0 ? `Top-up: ${note}` : `Correction: ${note}`);
+      await audit(tx, { tenantId, actorUserId: admin.id, action: "platform.sms.credits", entity: "Tenant", entityId: tenantId, after: { amount, note, balanceAfter: b } });
+      return b;
+    });
+    revalidatePath(`/tenants/${tenantId}`);
+    return { ok: `${amount > 0 ? "Added" : "Removed"} ${Math.abs(amount).toLocaleString()} credits. Balance: ${after.toLocaleString()}.` };
+  } catch (e) {
+    if (e instanceof NotEnoughCredit) return { error: `That would take the balance below zero (it's ${e.available}).` };
+    throw e;
   }
 }

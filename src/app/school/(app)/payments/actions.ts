@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { ingestC2B, simulatedTransId } from "@/lib/c2b";
 import { MPESA_CODE_RE, allocatePayment, issueReceipt, manualChannel, reversePayment, METHOD_LABELS, type ManualMethod } from "@/lib/payments";
 import type { FormState } from "@/components/ActionForm";
+import { scheduleSmsDispatch } from "@/lib/sms/schedule";
 
 const schema = z.object({
   studentId: z.string().optional(),
@@ -29,6 +30,7 @@ function paidAtFrom(day: string): Date | null {
 }
 
 export async function recordPayment(_p: FormState, fd: FormData): Promise<FormState> {
+  scheduleSmsDispatch(); // texts parents after this response, if the school has SMS on
   const { tenant, user } = await requireSchool(FINANCE_ROLES);
   const parsed = schema.safeParse(Object.fromEntries(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message };
@@ -121,6 +123,7 @@ export async function simulatorEnabled() {
  * Safaricom confirmation runs (ingestC2B), on a "simulator" channel.
  */
 export async function simulateMpesa(_p: FormState, fd: FormData): Promise<FormState> {
+  scheduleSmsDispatch(); // texts parents after this response, if the school has SMS on
   const { tenant, user } = await requireSchool(FINANCE_ROLES);
   if (!(await simulatorEnabled())) return { error: "The simulator is turned off on this server" };
   const amountCents = parseKes(fd.get("amount"));

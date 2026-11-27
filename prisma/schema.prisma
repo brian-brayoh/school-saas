@@ -84,6 +84,7 @@ enum MatchStatus {
 
 enum SmsStatus {
   QUEUED
+  SENDING
   SENT
   DELIVERED
   FAILED
@@ -102,6 +103,12 @@ model Tenant {
   motto     String?
   status    TenantStatus @default(TRIAL)
   kind      InstitutionKind @default(SCHOOL) // drives labels: Class/Course/Programme, Term/Semester…
+
+  // SMS add-on (switched on per school by the platform admin)
+  smsEnabled              Boolean @default(false)
+  smsSenderId             String? // approved alphanumeric sender, e.g. "STMARYS"; null = the shared Ada sender
+  smsPaymentConfirmations Boolean @default(true) // text parents when a payment is receipted
+  smsStarterGranted       Boolean @default(false) // the free starter bundle is given once
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
@@ -130,6 +137,7 @@ model Tenant {
   smsTemplates    SmsTemplate[]
   smsMessages     SmsMessage[]
   smsCreditLedger SmsCreditLedger[]
+  smsCampaigns    SmsCampaign[]
   auditLogs       AuditLog[]
   counters        Counter[]
   branding        TenantBranding?
@@ -594,13 +602,39 @@ model SmsMessage {
   costCents         BigInt    @default(0)
   relatedType       String? // "Payment", "Invoice", "Announcement"
   relatedId         String?
+  kind              String    @default("other") // "payment" | "reminder" | "other"
+  campaignId        String?
+  studentId         String?
+  error             String?
+  sentAt            DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
+  tenant   Tenant       @relation(fields: [tenantId], references: [id])
+  campaign SmsCampaign? @relation(fields: [campaignId], references: [id])
 
   @@index([tenantId, createdAt])
   @@index([tenantId, relatedType, relatedId])
+  @@index([status, createdAt])
+  @@index([providerMessageId])
+}
+
+/** One bulk send, e.g. a closing-day balance reminder. */
+model SmsCampaign {
+  id          String   @id @default(cuid())
+  tenantId    String
+  title       String
+  body        String // the template as typed, with {placeholders}
+  audience    Json // filters used: term, class, stream, min balance…
+  recipients  Int
+  credits     Int
+  createdById String
+  createdAt   DateTime @default(now())
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id])
+  messages SmsMessage[]
+
+  @@index([tenantId, createdAt])
 }
 
 model SmsCreditLedger {
@@ -631,4 +665,15 @@ model AuditLog {
   actor  User?  @relation(fields: [actorUserId], references: [id])
 
   @@index([tenantId, entity, entityId])
+}
+
+/** Failed sign-in counters (no tenant: shared across all hosts). See src/lib/throttle.ts. */
+model LoginThrottle {
+  key         String    @id // "login:<host>:<email or phone>" or "ip:<address>"
+  failures    Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([updatedAt])
 }

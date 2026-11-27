@@ -32,6 +32,7 @@ export default async function SchoolLayout({ children }: { children: React.React
           <NavLink href="/students">{labels.students}</NavLink>
           {can(role, FINANCE_ROLES) && <NavLink href="/fees">Fees</NavLink>}
           {can(role, FINANCE_ROLES) && <NavLink href="/payments">Payments</NavLink>}
+          {can(role, FINANCE_ROLES) && tenant.smsEnabled && <NavLink href="/sms">SMS to parents</NavLink>}
           {manage && <NavLink href="/setup">{labels.setup}</NavLink>}
           {manage && <NavLink href="/users">Staff &amp; access</NavLink>}
           {manage && <NavLink href="/settings/mpesa">M-Pesa</NavLink>}

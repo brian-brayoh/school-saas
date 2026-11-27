@@ -1,10 +1,11 @@
-import NextAuth, { type DefaultSession } from "next-auth";
+import NextAuth, { CredentialsSignin, type DefaultSession } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma, withTenant } from "@/lib/db";
 import { parseHost } from "@/lib/host";
 import { normalizeKePhone } from "@/lib/phone";
+import { clearKey, clientIp, lockedFor, recordFailure, RULES } from "@/lib/throttle";
 
 declare module "next-auth" {
   interface User {
@@ -20,6 +21,11 @@ declare module "next-auth" {
       sessionVersion: number;
     } & DefaultSession["user"];
   }
+}
+
+/** Thrown when an account or address is temporarily locked; loginAction shows the wait. */
+export class TooManyAttempts extends CredentialsSignin {
+  code = "too_many_attempts";
 }
 
 // Used to keep "unknown user" as slow as "wrong password".
@@ -48,32 +54,44 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
         if (!parsed.success) return null;
         const { identifier, password } = parsed.data;
 
+        // Brute-force protection: per account on this host, and per IP address.
+        const host = parseHost(request.headers.get("host"));
+        const hostKey = host.area === "school" ? host.slug : host.area;
+        const accountKey = `login:${hostKey}:${identifier.toLowerCase()}`;
+        const ipKey = `ip:${clientIp(request.headers)}`;
+        const wait = await lockedFor([accountKey, ipKey]);
+        if (wait > 0) throw new TooManyAttempts();
+        const fail = async () => {
+          await Promise.all([recordFailure(accountKey, RULES.account), recordFailure(ipKey, RULES.ip)]);
+          return null;
+        };
+
         const phone = normalizeKePhone(identifier);
         const user = await prisma.user.findFirst({
           where: phone ? { phone } : { email: identifier.toLowerCase() },
         });
         if (!user) {
           await bcrypt.compare(password, DUMMY_HASH);
-          return null;
+          return fail();
         }
-        if (!(await bcrypt.compare(password, user.passwordHash))) return null;
-
-        const host = parseHost(request.headers.get("host"));
+        if (!(await bcrypt.compare(password, user.passwordHash))) return fail();
 
         if (host.area === "admin") {
-          if (!user.isPlatformAdmin) return null;
+          if (!user.isPlatformAdmin) return fail();
+          await clearKey(accountKey);
           return { id: user.id, name: user.name, email: user.email, tenantId: null, isPlatformAdmin: true, sessionVersion: user.sessionVersion };
         }
 
         if (host.area !== "school") return null;
         const tenant = await prisma.tenant.findUnique({ where: { slug: host.slug } });
-        if (!tenant || tenant.status === "SUSPENDED") return null;
+        if (!tenant || tenant.status === "SUSPENDED") return fail();
 
         const membership = await withTenant(tenant.id, (tx) =>
           tx.membership.findUnique({ where: { tenantId_userId: { tenantId: tenant.id, userId: user.id } } }),
         );
-        if (!membership) return null;
+        if (!membership) return fail();
 
+        await clearKey(accountKey);
         return { id: user.id, name: user.name, email: user.email, tenantId: tenant.id, isPlatformAdmin: false, sessionVersion: user.sessionVersion };
       },
     }),

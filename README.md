@@ -188,3 +188,29 @@ src/
   lib/phone.ts         Kenyan phone normalisation (2547…/2541…)
   app/site | app/platform | app/school
 ```
+
+
+## Locked out of the platform admin
+
+1. Make sure the production database is up to date: `npm run db:prod-setup` (or `npm run db:deploy` with `DIRECT_URL` set).
+2. In the Neon SQL Editor, retire the old admin: `UPDATE "User" SET "isPlatformAdmin" = false WHERE "isPlatformAdmin" = true;`
+3. Set a one-time code on Vercel: `PLATFORM_SETUP_CODE` (16+ characters), then `vercel --prod`.
+4. Open `https://admin.<your domain>/setup`, enter your name, email, password and the code.
+5. Setup closes as soon as the account exists. Remove `PLATFORM_SETUP_CODE` from Vercel afterwards.
+
+## SMS to parents (Celcom Africa or Africa's Talking)
+
+- Off by default. The platform admin switches it on per school (Institutions → school → SMS add-on); the first time adds `SMS_STARTER_CREDITS` free credits. Top-ups are recorded there too.
+- Payment confirmations go out automatically when a payment is receipted (M-Pesa, cash, bank). Bursars send fees reminders from **SMS to parents**, with a preview of the count and cost first. Bulk sends are blocked 9 pm–7 am.
+- 1 credit = 1 SMS part (160 plain characters; 70 if the text has emoji). Credits are taken when a message is queued and refunded if the network rejects it.
+- Pick the provider with `SMS_PROVIDER` (`celcom` or `africastalking`) and its keys. Real texts go to any number only from production and never for the `demo` school; elsewhere only `SMS_TEST_NUMBERS` get real texts and the rest are logged.
+- Delivery reports (Africa's Talking only; Celcom messages stay "Sent"): in Africa's Talking set the delivery callback to `https://ada.<domain>/api/sms/delivery?token=<SMS_CALLBACK_TOKEN>`.
+
+
+## Security
+
+- **SQL injection:** all queries go through Prisma (parameterised); raw SQL only via tagged templates. Never use `$queryRawUnsafe`/`$executeRawUnsafe`. Row-level security limits every query to one school.
+- **Brute force:** sign-in locks an account on a host for 15 minutes after 5 failures in 15 minutes, and an IP after 30. The platform setup code allows 5 wrong guesses an hour. Counters live in `LoginThrottle`.
+- **Headers:** CSP, HSTS, no framing, nosniff, strict referrer, locked-down permissions (`next.config.ts`).
+- **M-Pesa callbacks:** secret token in the URL, each TransID saved once, and the sender checked against Safaricom's addresses (`MPESA_IP_CHECK`, start with `log`).
+- **DDoS:** absorbed by Vercel's edge. Under attack, turn on Attack Challenge Mode (Vercel → project → Firewall). Set spend limits on Vercel and an autoscaling cap on Neon.

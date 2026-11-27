@@ -8,8 +8,10 @@ import { assignPayment } from "@/lib/c2b";
 import { normalizeAdmission } from "@/lib/students-import";
 import { formatKes } from "@/lib/money";
 import type { FormState } from "@/components/ActionForm";
+import { scheduleSmsDispatch } from "@/lib/sms/schedule";
 
 export async function assignPaymentAction(_p: FormState, fd: FormData): Promise<FormState> {
+  scheduleSmsDispatch(); // texts parents after this response, if the school has SMS on
   const { tenant, user } = await requireSchool(FINANCE_ROLES);
   const paymentId = String(fd.get("paymentId") ?? "");
   const studentId = String(fd.get("studentId") ?? "");
